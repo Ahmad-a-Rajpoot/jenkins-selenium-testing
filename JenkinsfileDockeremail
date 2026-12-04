@@ -38,8 +38,8 @@ pipeline {
         always {
             dir('Selenium-project-docker') {
                 sh '''
-                    docker rm -f ${CONTAINER_NAME} || true
-                    docker rmi ${IMAGE_NAME} || true
+                    //docker rm -f ${CONTAINER_NAME} || true
+                    //docker rmi ${IMAGE_NAME} || true
                 '''
             }
 
