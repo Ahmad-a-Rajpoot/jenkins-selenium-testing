@@ -5,6 +5,8 @@ pipeline {
     environment {
         IMAGE_NAME = "selenium-test"
         CONTAINER_NAME = "selenium-test-container"
+        // QA team member(s) who get the result email. Comma-separate for several.
+        QA_EMAIL = 'ahmadarajpoot87@gmail.com'
     }
 
     stages {
@@ -26,22 +28,73 @@ pipeline {
         stage('Run Selenium Tests') {
             steps {
                 dir('Selenium-project-docker') {
-                    sh '''
-                        docker run --name ${CONTAINER_NAME} ${IMAGE_NAME}
-                    '''
+                    // Task 2: the Dockerfile has WORKDIR /app and runs
+                    //   pytest --junitxml=reports/results.xml
+                    // so the report is written to /app/reports/results.xml
+                    // inside the container. A bind mount maps that folder to
+                    // ./reports in the Jenkins workspace, so the file is still
+                    // there after the container exits.
+                    //
+                    // --user runs the container as the jenkins user, so the
+                    // report is owned by jenkins (not root) and the next build
+                    // can delete it. HOME=/tmp gives Chrome a writable home, and
+                    // no:cacheprovider stops pytest writing a cache into /app.
+                    //
+                    // catchError: a failing test makes docker run exit non-zero;
+                    // the build is marked FAILURE but the pipeline goes on to
+                    // publish the report and send the email.
+                    catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                        sh '''
+                            rm -rf reports
+                            mkdir -p reports
+                            docker rm -f ${CONTAINER_NAME} || true
+
+                            docker run --name ${CONTAINER_NAME} \
+                                --user "$(id -u):$(id -g)" \
+                                -e HOME=/tmp \
+                                -e PYTEST_ADDOPTS="-p no:cacheprovider" \
+                                -v "$(pwd)/reports:/app/reports" \
+                                ${IMAGE_NAME}
+                        '''
+                    }
+                    sh 'ls -l reports/'
+                    junit allowEmptyResults: true,
+                          testResults: 'reports/results.xml'
                 }
+            }
+        }
+
+        stage('Email Notification') {
+            steps {
+                emailext(
+                    to: "${env.QA_EMAIL}",
+                    subject: "Selenium Test Results: ${currentBuild.currentResult} - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                    body: """Hello QA Team,
+
+The Selenium test execution (Docker) has completed.
+
+Job Name     : ${env.JOB_NAME}
+Build Number : ${env.BUILD_NUMBER}
+Build Status : ${currentBuild.currentResult}
+Build URL    : ${env.BUILD_URL}
+
+Test results : ${env.BUILD_URL}testReport/
+Console log  : ${env.BUILD_URL}console
+
+Regards,
+Jenkins CI/CD Pipeline
+"""
+                )
             }
         }
     }
 
     post {
         always {
-            dir('Selenium-project-docker') {
-                sh '''
-                    docker rm -f ${CONTAINER_NAME} || true
-                    docker rmi ${IMAGE_NAME} || true
-                '''
-            }
+            sh '''
+                docker rm -f ${CONTAINER_NAME} || true
+                docker rmi ${IMAGE_NAME} || true
+            '''
         }
     }
 }
